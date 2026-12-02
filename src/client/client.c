@@ -44,6 +44,9 @@ mcp_client_t *mcp_client_create(mcp_context_t *ctx, mcp_transport_t *transport) 
     c->t = transport;
     c->next_id = 1.0;
     c->version = NULL;
+    c->lifecycle = MCP_CLIENT_LIFECYCLE_INITIALIZE;
+    c->client_name = NULL;
+    c->client_version = NULL;
     c->roots_fn = NULL;
     c->roots_ud = NULL;
     c->sample_fn = NULL;
@@ -74,6 +77,12 @@ void mcp_client_destroy(mcp_context_t *ctx, mcp_client_t *client) {
     const mcp_allocator_t *a = alloc_of(ctx);
     if (client->version != NULL) {
         a->free_fn(client->version, a->userdata);
+    }
+    if (client->client_name != NULL) {
+        a->free_fn(client->client_name, a->userdata);
+    }
+    if (client->client_version != NULL) {
+        a->free_fn(client->client_version, a->userdata);
     }
     if (client->server_instructions != NULL) {
         a->free_fn(client->server_instructions, a->userdata);
@@ -131,6 +140,45 @@ const char *mcp_client_protocol_version(mcp_context_t *ctx, const mcp_client_t *
     return client != NULL ? client->version : NULL;
 }
 
+/* Build the per-request _meta carried by stateless (2026-07-28) clients. */
+static mcp_json_value_t *build_request_meta(mcp_context_t *ctx, mcp_client_t *c) {
+    mcp_json_value_t *meta = mcp_json_object_new(ctx);
+    mcp_json_value_t *pv = meta != NULL
+        ? mcp_json_string_new(ctx, c->version != NULL ? c->version
+                                                     : MCP_PROTOCOL_VERSION_2026_07_28)
+        : NULL;
+    mcp_json_value_t *info = pv != NULL ? mcp_json_object_new(ctx) : NULL;
+    mcp_json_value_t *name = info != NULL && c->client_name != NULL
+        ? mcp_json_string_new(ctx, c->client_name) : NULL;
+    mcp_json_value_t *ver = info != NULL && c->client_version != NULL
+        ? mcp_json_string_new(ctx, c->client_version) : NULL;
+    mcp_json_value_t *caps = (name != NULL && ver != NULL)
+        ? (c->custom_capabilities != NULL ? mcp_json_clone(ctx, c->custom_capabilities)
+                                          : mcp_json_object_new(ctx))
+        : NULL;
+
+    if (meta == NULL || pv == NULL || info == NULL || name == NULL || ver == NULL ||
+        caps == NULL) {
+        mcp_json_destroy(ctx, meta);
+        mcp_json_destroy(ctx, pv);
+        mcp_json_destroy(ctx, info);
+        mcp_json_destroy(ctx, name);
+        mcp_json_destroy(ctx, ver);
+        mcp_json_destroy(ctx, caps);
+        return NULL;
+    }
+    if (mcp_json_object_set_take(ctx, info, "name", name) != MCP_OK ||
+        mcp_json_object_set_take(ctx, info, "version", ver) != MCP_OK ||
+        mcp_json_object_set_take(ctx, meta, "io.modelcontextprotocol/protocolVersion", pv) != MCP_OK ||
+        mcp_json_object_set_take(ctx, meta, "io.modelcontextprotocol/clientInfo", info) != MCP_OK ||
+        mcp_json_object_set_take(ctx, meta, "io.modelcontextprotocol/capabilities", caps) != MCP_OK) {
+        /* set_take consumes each value on every path; meta owns what was set. */
+        mcp_json_destroy(ctx, meta);
+        return NULL;
+    }
+    return meta;
+}
+
 // One request/response exchange. Returns the parsed response (owned, caller
 // destroys) or NULL with a protocol status on the way out.
 static mcp_status_t roundtrip(mcp_context_t *ctx, mcp_client_t *c, const char *method,
@@ -142,6 +190,17 @@ static mcp_status_t roundtrip(mcp_context_t *ctx, mcp_client_t *c, const char *m
     if (req == NULL) {
         mcp_json_destroy(ctx, params);
         return MCP_ERR_NOMEM;
+    }
+    if (c->lifecycle == MCP_CLIENT_LIFECYCLE_DISCOVER && c->version != NULL) {
+        mcp_json_value_t *meta = build_request_meta(ctx, c);
+        if (meta == NULL) {
+            mcp_message_destroy(ctx, req);
+            return MCP_ERR_NOMEM;
+        }
+        if (mcp_message_set_meta(ctx, req, meta) != MCP_OK) {
+            mcp_message_destroy(ctx, req);
+            return MCP_ERR_NOMEM;
+        }
     }
     char *out = mcp_message_serialize(ctx, req);
     mcp_message_destroy(ctx, req);
@@ -220,17 +279,19 @@ mcp_status_t mcp_client_request(mcp_context_t *ctx, mcp_client_t *client,
     return MCP_OK;
 }
 
-mcp_status_t mcp_client_initialize(mcp_context_t *ctx, mcp_client_t *client,
-                                   const char *client_name, const char *client_version,
-                                   mcp_json_value_t **server_info_out) {
+static mcp_status_t initialize_impl(mcp_context_t *ctx, mcp_client_t *client,
+                                    const char *client_name, const char *client_version,
+                                    const char *proto_version,
+                                    mcp_json_value_t **server_info_out) {
     if (client == NULL || client_name == NULL || client_version == NULL) {
         return MCP_ERR_INVALID_ARGUMENT;
     }
     if (server_info_out != NULL) {
         *server_info_out = NULL;
     }
-    mcp_json_value_t *params =
-        mcp_initialize_params_new_v(ctx, MCP_PROTOCOL_VERSION_LATEST, client_name, client_version);
+    mcp_json_value_t *params = mcp_initialize_params_new_v(
+        ctx, proto_version != NULL ? proto_version : MCP_PROTOCOL_VERSION_LATEST,
+        client_name, client_version);
     if (params == NULL) {
         return MCP_ERR_NOMEM;
     }
@@ -327,6 +388,94 @@ mcp_status_t mcp_client_initialize(mcp_context_t *ctx, mcp_client_t *client,
     }
     st = mcp_transport_send(ctx, client->t, out, strlen(out));
     mcp_json_free_string(ctx, out);
+    return st;
+}
+
+mcp_status_t mcp_client_initialize(mcp_context_t *ctx, mcp_client_t *client,
+                                   const char *client_name, const char *client_version,
+                                   mcp_json_value_t **server_info_out) {
+    return initialize_impl(ctx, client, client_name, client_version, NULL, server_info_out);
+}
+
+static char *copy_c_string(mcp_context_t *ctx, const char *s) {
+    if (s == NULL) return NULL;
+    const mcp_allocator_t *a = alloc_of(ctx);
+    size_t n = strlen(s) + 1;
+    char *p = a->malloc_fn(n, a->userdata);
+    if (p != NULL) memcpy(p, s, n);
+    return p;
+}
+
+mcp_status_t mcp_client_connect_ex(mcp_context_t *ctx, mcp_client_t *client,
+                                   mcp_client_lifecycle_t lifecycle,
+                                   const char *client_name, const char *client_version,
+                                   const char *preferred_version) {
+    if (client == NULL || client_name == NULL || client_version == NULL) {
+        return MCP_ERR_INVALID_ARGUMENT;
+    }
+    if (lifecycle != MCP_CLIENT_LIFECYCLE_INITIALIZE &&
+        lifecycle != MCP_CLIENT_LIFECYCLE_DISCOVER &&
+        lifecycle != MCP_CLIENT_LIFECYCLE_AUTO) {
+        return MCP_ERR_INVALID_ARGUMENT;
+    }
+    mcp_status_t st = mcp_transport_start(ctx, client->t);
+    if (st != MCP_OK) return st;
+
+    const mcp_allocator_t *a = alloc_of(ctx);
+    char *name_copy = copy_c_string(ctx, client_name);
+    char *ver_copy = copy_c_string(ctx, client_version);
+    if (name_copy == NULL || ver_copy == NULL) {
+        if (name_copy != NULL) a->free_fn(name_copy, a->userdata);
+        if (ver_copy != NULL) a->free_fn(ver_copy, a->userdata);
+        return MCP_ERR_NOMEM;
+    }
+    if (client->client_name != NULL) a->free_fn(client->client_name, a->userdata);
+    if (client->client_version != NULL) a->free_fn(client->client_version, a->userdata);
+    client->client_name = name_copy;
+    client->client_version = ver_copy;
+
+    if (lifecycle == MCP_CLIENT_LIFECYCLE_INITIALIZE) {
+        client->lifecycle = MCP_CLIENT_LIFECYCLE_INITIALIZE;
+        return initialize_impl(ctx, client, name_copy, ver_copy, preferred_version, NULL);
+    }
+
+    /* Discover lifecycle: no initialize/initialized; every request carries
+     * the per-request _meta built in roundtrip(). */
+    const char *offer = preferred_version != NULL ? preferred_version
+                                                  : MCP_PROTOCOL_VERSION_2026_07_28;
+    char *offer_copy = copy_c_string(ctx, offer);
+    if (offer_copy == NULL) return MCP_ERR_NOMEM;
+    if (client->version != NULL) a->free_fn(client->version, a->userdata);
+    client->version = offer_copy;
+    client->lifecycle = MCP_CLIENT_LIFECYCLE_DISCOVER;
+
+    mcp_json_value_t *result = NULL;
+    st = mcp_client_request(ctx, client, "server/discover", NULL, &result);
+    if (st == MCP_OK && result != NULL) {
+        const mcp_json_value_t *pv = mcp_json_object_get(ctx, result, "protocolVersion");
+        const char *negotiated = NULL;
+        if (pv != NULL && mcp_json_string_value(ctx, pv, &negotiated) == MCP_OK &&
+            negotiated != NULL) {
+            char *negotiated_copy = copy_c_string(ctx, negotiated);
+            if (negotiated_copy != NULL) {
+                a->free_fn(client->version, a->userdata);
+                client->version = negotiated_copy;
+            }
+        }
+        mcp_json_destroy(ctx, result);
+        return MCP_OK;
+    }
+    if (result != NULL) mcp_json_destroy(ctx, result);
+
+    if (lifecycle == MCP_CLIENT_LIFECYCLE_AUTO) {
+        /* Server does not implement server/discover: fall back to the
+         * stateful lifecycle for compatibility with older revisions. */
+        client->lifecycle = MCP_CLIENT_LIFECYCLE_INITIALIZE;
+        return initialize_impl(ctx, client, name_copy, ver_copy,
+                               preferred_version != NULL ? preferred_version
+                                                         : MCP_PROTOCOL_VERSION_LATEST,
+                               NULL);
+    }
     return st;
 }
 

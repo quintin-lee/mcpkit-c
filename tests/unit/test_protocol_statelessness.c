@@ -336,8 +336,12 @@ static void case_uninitialized_discover_and_stateless(mcp_context_t *ctx, mcp_se
     CHECK(mcp_message_result(ctx, resp) != NULL);
     mcp_message_destroy(ctx, resp);
 
-    /* 3. legacy request without _meta is rejected with 'session not initialized' */
-    mcp_message_t *leg = dispatch_req(ctx, srv, s_raw, "leg1", "tools/list");
+    /* 3. legacy request without _meta on a fresh, unnegotiated session is
+     *    still rejected.  s_raw is now negotiated to 2026-07-28 by the
+     *    _meta above, so use a separate session for this legacy check. */
+    mcp_session_t *s_legacy = mcp_server_create_session(ctx, srv);
+    CHECK(s_legacy);
+    mcp_message_t *leg = dispatch_req(ctx, srv, s_legacy, "leg1", "tools/list");
     CHECK(leg);
     int err_code = 0;
     CHECK(mcp_message_error_code(ctx, leg, &err_code) == MCP_OK);
@@ -345,6 +349,7 @@ static void case_uninitialized_discover_and_stateless(mcp_context_t *ctx, mcp_se
     const char *err_txt = mcp_message_error_text(ctx, leg);
     CHECK(err_txt != NULL && strstr(err_txt, "session not initialized") != NULL);
     mcp_message_destroy(ctx, leg);
+    mcp_server_destroy_session(ctx, srv, s_legacy);
 
     mcp_server_destroy_session(ctx, srv, s_raw);
 }

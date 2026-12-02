@@ -379,6 +379,8 @@ const char    *mcp_message_error_text(ctx, const mcp_message_t *);
 /* _meta and result decorators */
 const mcp_json_value_t *mcp_message_meta(ctx, const mcp_message_t *);
  /* Borrowed top-level "_meta" object on the envelope; NULL if absent or not an object. */
+mcp_status_t mcp_message_set_meta(ctx, mcp_message_t *, mcp_json_value_t *meta);
+ /* TAKEs meta; attaches per-request protocol metadata (stateless clients). */
 mcp_status_t mcp_result_inject_result_type(ctx, mcp_json_value_t *result);
  /* Adds resultType="complete" (static string, no allocation). INVALID_ARGUMENT on NULL result. */
 mcp_status_t mcp_result_inject_meta(ctx, mcp_json_value_t *result, mcp_json_value_t *meta);
@@ -405,7 +407,7 @@ mcp_status_t              mcp_initialize_params_validate(ctx, const mcp_json_val
 /* negotiate returns the chosen version string (borrowed static, process lifetime; must not be freed) */
 #define MCP_PROTOCOL_VERSION_2026_07_28 "2026-07-28"
 #define MCP_PROTOCOL_VERSION_2025_11_25 "2025-11-25"
-#define MCP_PROTOCOL_VERSION_LATEST     "2025-06-18"
+#define MCP_PROTOCOL_VERSION_LATEST     "2025-11-25"
 #define MCP_PROTOCOL_VERSION_2024       "2024-11-05"
 mcp_message_t    *mcp_initialized_notification_new(ctx);
 ```
@@ -1181,6 +1183,22 @@ JSON values; client takes `params` on every failure path (no leaks).
 mcp_client_t *mcp_client_create(ctx, mcp_transport_t *t);
 void         mcp_client_destroy(ctx, mcp_client_t *c);
 mcp_status_t          mcp_client_connect(ctx, mcp_client_t *c);
+
+/* Lifecycle selection (2026-07-28 stateless vs legacy handshake) */
+typedef enum mcp_client_lifecycle {
+    MCP_CLIENT_LIFECYCLE_INITIALIZE = 0,  /* legacy initialize + initialized */
+    MCP_CLIENT_LIFECYCLE_DISCOVER,        /* server/discover + per-request _meta */
+    MCP_CLIENT_LIFECYCLE_AUTO,            /* discover, fall back to initialize */
+} mcp_client_lifecycle_t;
+mcp_status_t mcp_client_connect_ex(ctx, mcp_client_t *c,
+                                   mcp_client_lifecycle_t lifecycle,
+                                   const char *client_name,
+                                   const char *client_version,
+                                   const char *preferred_version_or_null);
+ /* DISCOVER sends server/discover without a handshake and injects
+  * io.modelcontextprotocol/{protocolVersion,clientInfo,capabilities} into
+  * the _meta of every subsequent request. AUTO falls back to initialize. */
+
 mcp_status_t          mcp_client_disconnect(ctx, mcp_client_t *c);
 
 /* initialize: fire-and-forget initialized notification; returns send status */

@@ -177,10 +177,8 @@ const char *mcp_protocol_negotiate(mcp_context_t *ctx, const char *client_versio
     if (client_version == NULL) {
         return NULL;
     }
-    if (strcmp(client_version, MCP_PROTOCOL_VERSION_2026_07_28) == 0) {
-        return MCP_PROTOCOL_VERSION_2025_11_25;
-    }
-    for (size_t i = 1; i < sizeof(k_supported) / sizeof(k_supported[0]); i++) {
+    /* All entries in k_supported are negotiable revisions. */
+    for (size_t i = 0; i < sizeof(k_supported) / sizeof(k_supported[0]); i++) {
         if (strcmp(client_version, k_supported[i]) == 0) {
             return k_supported[i];
         }

@@ -46,8 +46,8 @@ int main(void) {
     CHECK(strcmp(mcp_protocol_negotiate(ctx, "2025-06-18"), "2025-06-18") == 0);
     CHECK(strcmp(mcp_protocol_negotiate(ctx, "2025-03-26"), "2025-03-26") == 0);
     CHECK(strcmp(mcp_protocol_negotiate(ctx, "2024-11-05"), "2024-11-05") == 0);
-    /* 2026-07-28 requests down-negotiate to 2025-11-25 on stateful initialize */
-    CHECK(strcmp(mcp_protocol_negotiate(ctx, "2026-07-28"), "2025-11-25") == 0);
+    /* 2026-07-28 is a supported revision and negotiates to itself. */
+    CHECK(strcmp(mcp_protocol_negotiate(ctx, "2026-07-28"), "2026-07-28") == 0);
     CHECK(mcp_protocol_negotiate(ctx, "1999-01-01") == NULL);
     CHECK(mcp_protocol_negotiate(ctx, NULL) == NULL);
 

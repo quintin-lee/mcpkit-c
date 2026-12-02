@@ -212,6 +212,22 @@ const mcp_json_value_t *mcp_message_meta(mcp_context_t *ctx, const mcp_message_t
     return v;
 }
 
+mcp_status_t mcp_message_set_meta(mcp_context_t *ctx, mcp_message_t *msg,
+                                  mcp_json_value_t *meta) {
+    if (msg == NULL || msg->dom == NULL || meta == NULL) {
+        return MCP_ERR_INVALID_ARGUMENT;
+    }
+    if (mcp_json_type(ctx, meta) != MCP_JSON_OBJECT) {
+        return MCP_ERR_INVALID_ARGUMENT;
+    }
+    /* set_take consumes meta on every path (including NOMEM), so there is
+     * no separate cleanup here. */
+    if (mcp_json_object_set_take(ctx, msg->dom, "_meta", meta) != MCP_OK) {
+        return MCP_ERR_NOMEM;
+    }
+    return MCP_OK;
+}
+
 static mcp_json_value_t *new_envelope(mcp_context_t *ctx) {
     mcp_json_value_t *dom = mcp_json_object_new(ctx);
     if (dom == NULL) {

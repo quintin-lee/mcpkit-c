@@ -8,6 +8,11 @@ Format follows Keep a Changelog. Versions follow SemVer.
 
 - Official MCP conformance integration: `examples/conformance-server` fixture,
   `tests/conformance/run.sh`, pinned baseline, CI workflow and documentation.
+- Client lifecycle modes (`mcp_client_lifecycle_t`, `mcp_client_connect_ex`):
+  `INITIALIZE`, `DISCOVER` (2026-07-28 stateless `server/discover` plus
+  per-request `_meta`) and `AUTO` (discover with initialize fallback).
+- `mcp_message_set_meta()` for attaching per-request protocol metadata to
+  JSON-RPC messages.
 
 ### Fixed
 
@@ -15,6 +20,9 @@ Format follows Keep a Changelog. Versions follow SemVer.
   keep strict result schemas (conformance wire-schema checks).
 - Treat an omitted `tools/call` `arguments` member as `{}` rather than JSON
   `null`, allowing no-argument tools with object input schemas.
+- Stop down-negotiating a client-proposed `2026-07-28` to `2025-11-25`;
+  adopt the version offered in per-request `_meta` on unnegotiated sessions.
+- Correct `MCP_PROTOCOL_VERSION_LATEST` in the module reference (`2025-11-25`).
 
 ## [0.3.0] - 2026-11-27
 

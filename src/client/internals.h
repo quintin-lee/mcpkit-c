@@ -26,7 +26,12 @@ struct mcp_client {
     mcp_context_t *ctx;
     mcp_transport_t *t;
     double next_id;
-    char *version;
+    char *version;                  /**< negotiated protocol version */
+    /* Lifecycle selected by mcp_client_connect_ex. In DISCOVER/AUTO the
+     * client omits initialize and carries per-request _meta instead. */
+    mcp_client_lifecycle_t lifecycle;
+    char *client_name;              /**< advertised in per-request _meta */
+    char *client_version;           /**< advertised in per-request _meta */
     /* Host-injected response providers (NULL = feature not supported,
      * client replies -32601 for the corresponding server request). */
     mcp_client_roots_fn roots_fn;

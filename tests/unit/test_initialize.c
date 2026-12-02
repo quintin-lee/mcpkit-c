@@ -43,7 +43,7 @@ int main(void) {
     CHECK(mcp_initialize_params_validate(ctx, old) == MCP_OK);
 
     // negotiation matrix (5 versions)
-    CHECK(strcmp(mcp_protocol_negotiate(ctx, "2026-07-28"), "2025-11-25") == 0);
+    CHECK(strcmp(mcp_protocol_negotiate(ctx, "2026-07-28"), "2026-07-28") == 0);
     CHECK(strcmp(mcp_protocol_negotiate(ctx, "2025-11-25"), "2025-11-25") == 0);
     CHECK(strcmp(mcp_protocol_negotiate(ctx, "2025-06-18"), "2025-06-18") == 0);
     CHECK(strcmp(mcp_protocol_negotiate(ctx, "2025-03-26"), "2025-03-26") == 0);

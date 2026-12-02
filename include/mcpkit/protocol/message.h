@@ -234,6 +234,23 @@ const char *mcp_message_error_text(mcp_context_t *ctx, const mcp_message_t *msg)
  */
 const mcp_json_value_t *mcp_message_meta(mcp_context_t *ctx, const mcp_message_t *msg);
 
+/**
+ * @brief Attaches a top-level `"_meta"` object to a message (TAKE semantics).
+ *
+ * Used by stateless clients to carry per-request protocol metadata
+ * (`io.modelcontextprotocol/protocolVersion`, `clientInfo`, `capabilities`)
+ * on every request instead of performing an `initialize` handshake.
+ * Replaces any existing `_meta` field. On both success and failure the
+ * message takes ownership of @p meta.
+ *
+ * @param ctx  Context.
+ * @param msg  Message to decorate (must be non-NULL).
+ * @param meta JSON object to attach (must be non-NULL).
+ * @return MCP_OK on success, MCP_ERR_INVALID_ARGUMENT on bad arguments.
+ */
+mcp_status_t mcp_message_set_meta(mcp_context_t *ctx, mcp_message_t *msg,
+                                  mcp_json_value_t *meta);
+
 /* --- Builders --- */
 /* params / result / data are owned by the caller; on success ownership
  * transfers to the message. On failure (MCP_ERR_NOMEM / NULL) the

@@ -20,6 +20,7 @@
 #include "mcpkit/logging/logger.h"
 #include "mcpkit/protocol/message.h"
 #include "mcpkit/protocol/validate.h"
+#include "mcpkit/protocol/version.h"
 #include "mcpkit/server/server.h"
 #include "mcpkit/server/session.h"
 
@@ -94,6 +95,24 @@ mcp_status_t mcp_server_dispatch(mcp_context_t *ctx, mcp_server_t *srv, mcp_sess
     }
     const mcp_json_value_t *req_meta = mcp_message_meta(ctx, req);
     if (req_meta != NULL) {
+        /* Stateless (2026-07-28) clients negotiate through per-request
+         * _meta instead of an initialize handshake.  Adopt the offered
+         * version on an unnegotiated session so server/discover and all
+         * version-gated routes see the peer's actual revision. */
+        if (session->negotiated == MCP_PROTO_NONE) {
+            const mcp_json_value_t *pv =
+                mcp_json_object_get(ctx, req_meta, "io.modelcontextprotocol/protocolVersion");
+            if (pv == NULL) {
+                pv = mcp_json_object_get(ctx, req_meta, "protocolVersion");
+            }
+            const char *pvs = NULL;
+            if (pv != NULL && mcp_json_string_value(ctx, pv, &pvs) == MCP_OK && pvs != NULL) {
+                mcp_proto_version_t v = mcp_proto_version_parse(pvs);
+                if (v != MCP_PROTO_NONE) {
+                    (void)mcp_session_set_negotiated(ctx, session, v);
+                }
+            }
+        }
         const mcp_json_value_t *lv = mcp_json_object_get(ctx, req_meta, "io.modelcontextprotocol/logLevel");
         if (lv == NULL) {
             lv = mcp_json_object_get(ctx, req_meta, "logLevel");

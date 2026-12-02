@@ -43,6 +43,20 @@ typedef struct mcp_message mcp_message_t;
 typedef struct mcp_client mcp_client_t;
 
 /**
+ * @brief Client lifecycle strategy used by mcp_client_connect_ex().
+ *
+ * MCP 2026-07-28 removes the protocol-level initialize handshake: a client
+ * calls `server/discover` once and carries its protocol version, identity
+ * and capabilities in a top-level `_meta` object on every subsequent
+ * request. Older revisions keep the stateful initialize/initialized flow.
+ */
+typedef enum mcp_client_lifecycle {
+    MCP_CLIENT_LIFECYCLE_INITIALIZE = 0, /**< legacy initialize handshake */
+    MCP_CLIENT_LIFECYCLE_DISCOVER,       /**< 2026 stateless discover lifecycle */
+    MCP_CLIENT_LIFECYCLE_AUTO,           /**< try discover, fall back to initialize */
+} mcp_client_lifecycle_t;
+
+/**
  * @brief Creates a client bound to the given transport.
  * @param ctx Context; may be NULL (default allocator).
  * @param transport Transport to use; must outlive the client.
@@ -64,6 +78,31 @@ void mcp_client_destroy(mcp_context_t *ctx, mcp_client_t *client);
  * @return The transport's status code.
  */
 mcp_status_t mcp_client_connect(mcp_context_t *ctx, mcp_client_t *client);
+
+/**
+ * @brief Starts the transport and establishes the chosen MCP lifecycle.
+ *
+ * In DISCOVER mode the client sends `server/discover` (no initialize or
+ * `notifications/initialized`) and thereafter attaches per-request `_meta`
+ * with `io.modelcontextprotocol/protocolVersion`, `clientInfo` and
+ * `capabilities`. AUTO first tries discover and falls back to the legacy
+ * initialize handshake when the server does not support `server/discover`.
+ *
+ * @param ctx Context; may be NULL.
+ * @param client Target client.
+ * @param lifecycle Lifecycle strategy (see mcp_client_lifecycle_t).
+ * @param client_name Client identity; copied internally.
+ * @param client_version Client version; copied internally.
+ * @param preferred_version Protocol version to offer; NULL means
+ *                          `MCP_PROTOCOL_VERSION_2026_07_28` for DISCOVER
+ *                          and `MCP_PROTOCOL_VERSION_LATEST` otherwise.
+ * @return MCP_OK on success, or the first failing status.
+ */
+mcp_status_t mcp_client_connect_ex(mcp_context_t *ctx, mcp_client_t *client,
+                                   mcp_client_lifecycle_t lifecycle,
+                                   const char *client_name,
+                                   const char *client_version,
+                                   const char *preferred_version);
 
 /**
  * @brief Stops the underlying transport.
