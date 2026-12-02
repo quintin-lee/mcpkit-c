@@ -34,6 +34,9 @@ core.
   filters, and session permission masks.
 - **CLI** — `mcpkit-cli` with `inspect`, `call`, `validate`, and
   `test` subcommands that spawn and drive a server process over pipes.
+- **Conformance-tested** — the official `@modelcontextprotocol/conformance`
+  suite runs in CI against a dedicated fixture server; 24/31 server scenarios
+  pass with the remainder tracked in `tests/conformance/baseline.yml`.
 - **Tested** — 100 unit / acceptance / fuzz / official spec tests under CTest,
   deterministic fuzz corpus, AddressSanitizer + UBSanitizer build presets.
 
@@ -162,6 +165,7 @@ executor use only libc. Anything else plugs in through an ops table.
 | [Quickstart](docs/quickstart.md) | Minimal server + client, build options |
 | [Module reference](docs/module-reference.md) | All public headers grouped by layer |
 | [Architecture](docs/architecture/overview.md) | Layering, ownership, threading model |
+| [Conformance](docs/conformance.md) | Official conformance suite, fixture server, baseline |
 
 ## Toolchain baseline
 

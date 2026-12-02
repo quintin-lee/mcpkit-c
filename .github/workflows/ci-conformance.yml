@@ -1,0 +1,28 @@
+name: Conformance
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMCPKIT_BUILD_HTTP=ON
+      - name: Build fixture server
+        run: cmake --build build --target conformance-server -j
+      - name: Run official conformance suite
+        run: ./tests/conformance/run.sh
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-results
+          path: build/conformance-results
+          if-no-files-found: ignore

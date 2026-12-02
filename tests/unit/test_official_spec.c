@@ -1477,6 +1477,118 @@ static void test_p2_item7_sampling_and_prompt_builders(void) {
     printf("PASS: test_p2_item7_sampling_and_prompt_builders\n");
 }
 
+/* An omitted `arguments` member on tools/call must validate as `{}`,
+ * not as JSON null (official conformance tools-call-simple-text). */
+static void test_tools_call_omitted_arguments(void) {
+    mcp_context_t *ctx = mcp_context_create(NULL);
+    assert(ctx != NULL);
+    mcp_server_t *srv = mcp_server_create(ctx, "noargs-srv", "1.0.0");
+    assert(srv != NULL);
+    mcp_server_add_tool(ctx, srv,
+        mcp_tool_new(ctx, "noargs", "No-argument tool", mcp_schema_object_new(ctx),
+                     dummy_tool_fn, NULL));
+
+    mcp_session_t *sess = mcp_server_create_session(ctx, srv);
+    assert(sess != NULL);
+    mcp_json_value_t *ip = mcp_initialize_params_new(ctx, "c", "1");
+    assert(ip != NULL);
+    mcp_message_t *ireq = mcp_request_new_string_id(ctx, "i", "initialize", ip);
+    mcp_message_t *iresp = NULL;
+    assert(mcp_server_dispatch(ctx, srv, sess, ireq, &iresp) == MCP_OK);
+    mcp_message_destroy(ctx, iresp);
+    mcp_message_t *inotif = mcp_initialized_notification_new(ctx);
+    assert(mcp_server_notify(ctx, srv, sess, inotif) == MCP_OK);
+    mcp_message_destroy(ctx, inotif);
+
+    mcp_json_value_t *params = mcp_json_object_new(ctx);
+    assert(params != NULL);
+    assert(mcp_json_object_set_take(ctx, params, "name",
+                                    mcp_json_string_new(ctx, "noargs")) == MCP_OK);
+    mcp_message_t *req = mcp_request_new_string_id(ctx, "call", "tools/call", params);
+    mcp_message_t *resp = NULL;
+    assert(mcp_server_dispatch(ctx, srv, sess, req, &resp) == MCP_OK);
+    assert(resp != NULL && mcp_message_error_code(ctx, resp, &(int){0}) != MCP_OK);
+    const mcp_json_value_t *result = mcp_message_result(ctx, resp);
+    assert(result != NULL);
+
+    mcp_message_destroy(ctx, resp);
+    mcp_server_destroy_session(ctx, srv, sess);
+    mcp_server_destroy(ctx, srv);
+    mcp_context_destroy(ctx);
+    printf("PASS: test_tools_call_omitted_arguments\n");
+}
+
+/* `resultType` is a 2026-07-28 MRTR field.  Peers negotiating an older
+ * revision use strict result schemas that reject unknown keys, so the
+ * dispatcher must not decorate their results with it. */
+static void test_result_type_is_version_gated(void) {
+    mcp_context_t *ctx = mcp_context_create(NULL);
+    assert(ctx != NULL);
+    mcp_server_t *srv = mcp_server_create(ctx, "gate-srv", "1.0.0");
+    assert(srv != NULL);
+    mcp_session_t *sess = mcp_server_create_session(ctx, srv);
+    assert(sess != NULL);
+
+    /* Establish the lifecycle once; the negotiated version is then
+     * overridden per iteration to exercise each wire revision. */
+    mcp_json_value_t *ip = mcp_initialize_params_new(ctx, "gate-client", "1.0.0");
+    assert(ip != NULL);
+    mcp_message_t *ireq = mcp_request_new_string_id(ctx, "gate-init", "initialize", ip);
+    assert(ireq != NULL);
+    mcp_message_t *iresp = NULL;
+    assert(mcp_server_dispatch(ctx, srv, sess, ireq, &iresp) == MCP_OK);
+    assert(iresp != NULL);
+    mcp_message_destroy(ctx, iresp);
+    mcp_message_t *inotif = mcp_initialized_notification_new(ctx);
+    assert(inotif != NULL);
+    assert(mcp_server_notify(ctx, srv, sess, inotif) == MCP_OK);
+    mcp_message_destroy(ctx, inotif);
+
+    const mcp_proto_version_t legacy_versions[] = {
+        MCP_PROTO_2024_11_05,
+        MCP_PROTO_2025_03_26,
+        MCP_PROTO_2025_06_18,
+        MCP_PROTO_2025_11_25,
+    };
+
+    for (size_t i = 0; i < sizeof(legacy_versions) / sizeof(legacy_versions[0]); i++) {
+        assert(mcp_session_set_negotiated(ctx, sess, legacy_versions[i]) == MCP_OK);
+        char req_id[32];
+        snprintf(req_id, sizeof(req_id), "ping-legacy-%zu", i);
+        mcp_message_t *req = mcp_request_new_string_id(ctx, req_id, "ping", NULL);
+        assert(req != NULL);
+        mcp_message_t *resp = NULL;
+        assert(mcp_server_dispatch(ctx, srv, sess, req, &resp) == MCP_OK);
+        assert(resp != NULL);
+        const mcp_json_value_t *result = mcp_message_result(ctx, resp);
+        assert(result != NULL);
+        assert(mcp_json_object_get(ctx, result, "resultType") == NULL);
+        mcp_message_destroy(ctx, resp);
+    }
+
+    /* `ping` is deprecated in 2026-07-28; use server/discover, which goes
+     * through the same non-list decoration path. */
+    assert(mcp_session_set_negotiated(ctx, sess, MCP_PROTO_2026_07_28) == MCP_OK);
+    mcp_message_t *req = mcp_request_new_string_id(ctx, "discover-2026", "server/discover", NULL);
+    assert(req != NULL);
+    mcp_message_t *resp = NULL;
+    assert(mcp_server_dispatch(ctx, srv, sess, req, &resp) == MCP_OK);
+    assert(resp != NULL);
+    const mcp_json_value_t *result = mcp_message_result(ctx, resp);
+    assert(result != NULL);
+    const mcp_json_value_t *rt = mcp_json_object_get(ctx, result, "resultType");
+    assert(rt != NULL);
+    const char *rt_str = NULL;
+    assert(mcp_json_string_value(ctx, rt, &rt_str) == MCP_OK);
+    assert(strcmp(rt_str, "complete") == 0);
+    mcp_message_destroy(ctx, resp);
+
+    mcp_server_destroy_session(ctx, srv, sess);
+    mcp_server_destroy(ctx, srv);
+    mcp_context_destroy(ctx);
+    printf("PASS: test_result_type_is_version_gated\n");
+}
+
 int main(void) {
     printf("Starting Official MCP Spec Compliance Tests...\n");
     test_item1_capabilities_and_resource_notifications();
@@ -1492,6 +1604,8 @@ int main(void) {
     test_p2_item5_roots_changed_handler();
     test_p2_item6_resource_metadata_and_annotations();
     test_p2_item7_sampling_and_prompt_builders();
+    test_result_type_is_version_gated();
+    test_tools_call_omitted_arguments();
     printf("All Official MCP Spec Compliance Tests Passed!\n");
     return 0;
 }

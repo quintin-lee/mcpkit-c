@@ -4,6 +4,18 @@ Format follows Keep a Changelog. Versions follow SemVer.
 
 ## [Unreleased]
 
+### Added
+
+- Official MCP conformance integration: `examples/conformance-server` fixture,
+  `tests/conformance/run.sh`, pinned baseline, CI workflow and documentation.
+
+### Fixed
+
+- Gate `resultType` decoration on negotiated `2026-07-28` so older revisions
+  keep strict result schemas (conformance wire-schema checks).
+- Treat an omitted `tools/call` `arguments` member as `{}` rather than JSON
+  `null`, allowing no-argument tools with object input schemas.
+
 ## [0.3.0] - 2026-11-27
 
 ### Added

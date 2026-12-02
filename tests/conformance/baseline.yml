@@ -1,0 +1,21 @@
+# Official MCP conformance baseline for mcpkit-c.
+#
+# These scenarios need SDK capabilities that are not yet wired to the
+# Streamable HTTP fixture server.  A baselined failure still runs in CI:
+# conformance exits 1 if any of them unexpectedly starts passing (stale
+# baseline) so entries must be removed as support lands.
+#
+# Keep this file in sync with docs/conformance.md.
+server:
+  # Server-initiated status notifications are not yet flushed by the async
+  # server's Streamable HTTP response stream.
+  - tools-call-with-progress
+  - tools-call-with-logging
+  # Server-initiated sampling / elicitation require a host client provider
+  # and an outbox-draining HTTP response path.
+  - tools-call-sampling
+  - tools-call-elicitation
+  - elicitation-sep1034-defaults
+  - elicitation-sep1330-enums
+  # The async server does not expose Host/Origin validation configuration.
+  - dns-rebinding-protection

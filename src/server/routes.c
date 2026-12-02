@@ -20,6 +20,7 @@
 #include "mcpkit/protocol/mrtr.h"
 #include "mcpkit/protocol/policy.h"
 #include "mcpkit/protocol/uri_template.h"
+#include "mcpkit/protocol/version.h"
 #include "mcpkit/server/server.h"
 #include "mcpkit/server/session.h"
 #include "mcpkit/server/tool.h"
@@ -145,7 +146,12 @@ static int prompt_cmp_name(const void *a, const void *b) {
 static mcp_status_t decorate_result(mcp_context_t *ctx, mcp_server_t *srv,
                                     mcp_session_t *s,
                                     mcp_json_value_t *result, bool is_list) {
-    if (mcp_result_inject_result_type(ctx, result) != MCP_OK) {
+    /* `resultType` is part of the stateless MRTR semantics introduced in
+     * 2026-07-28.  Older revisions use strict result schemas that reject
+     * unknown keys (see the official conformance wire-schema checks), so
+     * only decorate results for peers that negotiated 2026-07-28 or newer. */
+    if (mcp_proto_at_least(mcp_session_negotiated(ctx, s), MCP_PROTO_2026_07_28) &&
+        mcp_result_inject_result_type(ctx, result) != MCP_OK) {
         return MCP_ERR_NOMEM;
     }
     if (!is_list) {
@@ -662,9 +668,11 @@ static mcp_message_t *route_tools_call(mcp_context_t *ctx, mcp_server_t *srv, mc
         if (args != NULL) {
             vst = mcp_schema_validate(ctx, tool->schema, args);
         } else {
-            mcp_json_value_t *null = mcp_json_null_new(ctx);
-            vst = null == NULL ? MCP_ERR_NOMEM : mcp_schema_validate(ctx, tool->schema, null);
-            mcp_json_destroy(ctx, null);
+            /* An omitted `arguments` member is equivalent to `{}`, not to
+             * JSON null: an object inputSchema must accept a no-arg call. */
+            mcp_json_value_t *empty = mcp_json_object_new(ctx);
+            vst = empty == NULL ? MCP_ERR_NOMEM : mcp_schema_validate(ctx, tool->schema, empty);
+            mcp_json_destroy(ctx, empty);
         }
         if (vst != MCP_OK) {
             return err_resp(ctx, req, MCP_RPC_INVALID_PARAMS, "tools/call: invalid arguments");

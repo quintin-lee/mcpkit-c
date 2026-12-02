@@ -154,8 +154,8 @@ static void case_server_discover(mcp_context_t *ctx, mcp_server_t *srv, mcp_sess
     CHECK(sm);
     CHECK(mcp_json_bool_value(ctx, sm, &bv) == MCP_OK && bv);
 
-    /* resultType present (is_list=true path) */
-    CHECK(mcp_json_object_has(ctx, res, "resultType"));
+    /* resultType is 2026-07-28-only; this session negotiated 2025-11-25. */
+    CHECK(!mcp_json_object_has(ctx, res, "resultType"));
     mcp_message_destroy(ctx, r);
 }
 
@@ -163,11 +163,11 @@ static void case_server_discover(mcp_context_t *ctx, mcp_server_t *srv, mcp_sess
 static void case_list_cache_inject(mcp_context_t *ctx, mcp_server_t *srv, mcp_session_t *s) {
     init_session(ctx, srv, s);
 
-    /* Without cache config: resultType yes, ttlMs/cacheScope no */
+    /* Without cache config: no resultType on 2025-11-25, ttlMs/cacheScope no */
     mcp_message_t *r = dispatch_req(ctx, srv, s, "tl1", "tools/list");
     const mcp_json_value_t *res = mcp_message_result(ctx, r);
     CHECK(res);
-    CHECK(mcp_json_object_has(ctx, res, "resultType"));
+    CHECK(!mcp_json_object_has(ctx, res, "resultType"));
     CHECK(!mcp_json_object_has(ctx, res, "ttlMs"));
     CHECK(!mcp_json_object_has(ctx, res, "cacheScope"));
     mcp_message_destroy(ctx, r);
@@ -177,7 +177,7 @@ static void case_list_cache_inject(mcp_context_t *ctx, mcp_server_t *srv, mcp_se
     r = dispatch_req(ctx, srv, s, "tl2", "tools/list");
     res = mcp_message_result(ctx, r);
     CHECK(res);
-    CHECK(mcp_json_object_has(ctx, res, "resultType"));
+    CHECK(!mcp_json_object_has(ctx, res, "resultType"));
     CHECK(mcp_json_object_has(ctx, res, "ttlMs"));
     CHECK(mcp_json_object_has(ctx, res, "cacheScope"));
     double d = 0;
@@ -285,14 +285,29 @@ static void case_session_client_meta(mcp_context_t *ctx, mcp_server_t *srv, mcp_
           strcmp(s2, "hello") == 0);
 }
 
-/* case 8: ping response carries resultType but not ttlMs. */
+/* case 8: ping response carries resultType only for 2026-07-28 peers.
+ * Older revisions have strict result schemas that reject unknown keys. */
 static void case_ping_result_type(mcp_context_t *ctx, mcp_server_t *srv, mcp_session_t *s) {
     init_session(ctx, srv, s);
     mcp_message_t *r = dispatch_req(ctx, srv, s, "p1", "ping");
     const mcp_json_value_t *res = mcp_message_result(ctx, r);
     CHECK(res);
-    CHECK(mcp_json_object_has(ctx, res, "resultType"));
+    CHECK(!mcp_json_object_has(ctx, res, "resultType"));
     CHECK(!mcp_json_object_has(ctx, res, "ttlMs"));
+    mcp_message_destroy(ctx, r);
+
+    /* ping is deprecated in 2026-07-28; server/discover uses the same
+     * non-list decoration path and remains available. */
+    CHECK(mcp_session_set_negotiated(ctx, s, MCP_PROTO_2026_07_28) == MCP_OK);
+    r = dispatch_req(ctx, srv, s, "d2", "server/discover");
+    res = mcp_message_result(ctx, r);
+    CHECK(res);
+    CHECK(mcp_json_object_has(ctx, res, "resultType"));
+    /* 2026-07-28 supplies the default cache hint (ttlMs: 0) on list paths. */
+    const mcp_json_value_t *ttl = mcp_json_object_get(ctx, res, "ttlMs");
+    CHECK(ttl != NULL);
+    double ttl_d = -1.0;
+    CHECK(mcp_json_number_value(ctx, ttl, &ttl_d) == MCP_OK && ttl_d == 0.0);
     mcp_message_destroy(ctx, r);
 }
 

@@ -353,6 +353,8 @@ static void test_v1_tool_dispatch(void) {
 
     mcp_session_t *s = make_initialized_session(ctx, srv);
     CHECK(s != NULL);
+    /* resultType is a 2026-07-28 MRTR field; negotiated explicitly. */
+    CHECK(mcp_session_set_negotiated(ctx, s, MCP_PROTO_2026_07_28) == MCP_OK);
 
     /* Build tools/call params */
     mcp_json_value_t *params = mcp_json_object_new(ctx);
@@ -432,6 +434,8 @@ static void test_v2_tool_retry(void) {
 
     mcp_session_t *s = make_initialized_session(ctx, srv);
     CHECK(s != NULL);
+    /* resultType is a 2026-07-28 MRTR field; negotiated explicitly. */
+    CHECK(mcp_session_set_negotiated(ctx, s, MCP_PROTO_2026_07_28) == MCP_OK);
 
     /* Retry call: supply requestState and inputResponses */
     mcp_json_value_t *params = mcp_json_object_new(ctx);
