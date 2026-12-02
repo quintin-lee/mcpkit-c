@@ -45,10 +45,14 @@ int main(void) {
         goto done;
     }
 
-    mcp_json_value_t *schema = mcp_schema_object_new(ctx);
+    /* Declarative draft 2020-12 inputSchema: one field table instead of a
+     * sequence of DOM builder calls. */
+    static const mcp_schema_field_t kEchoFields[] = {
+        MCP_SCHEMA_FIELD("text", "string", true, "Text to echo back"),
+    };
+    mcp_json_value_t *schema = mcp_schema_from_fields(
+        ctx, kEchoFields, sizeof(kEchoFields) / sizeof(kEchoFields[0]));
     if (schema == NULL ||
-        mcp_schema_add_property(ctx, schema, "text", mcp_schema_string_new(ctx)) != MCP_OK ||
-        mcp_schema_add_required(ctx, schema, "text") != MCP_OK ||
         mcp_server_add_tool(ctx, srv,
                             mcp_tool_new(ctx, "echo", "Echo text back", schema, echo_handler,
                                          NULL)) != MCP_OK) {

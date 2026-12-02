@@ -16,6 +16,9 @@ Format follows Keep a Changelog. Versions follow SemVer.
 - Transparent SEP-2549 client response cache (`ttlMs` / `cacheScope`), with
   `*_list_changed` / `resources/updated` invalidation and explicit control
   APIs; automatic `tools/list` pagination is capped at 64 pages.
+- Declarative draft 2020-12 schema builders (`mcp_schema_field_t`,
+  `MCP_SCHEMA_FIELD`, `MCP_SCHEMA_FIELD_ENUM`, `MCP_SCHEMA_FIELD_ARRAY`,
+  `mcp_schema_from_fields`, `mcp_schema_from_types`).
 
 ### Fixed
 
@@ -26,6 +29,8 @@ Format follows Keep a Changelog. Versions follow SemVer.
 - Stop down-negotiating a client-proposed `2026-07-28` to `2025-11-25`;
   adopt the version offered in per-request `_meta` on unnegotiated sessions.
 - Correct `MCP_PROTOCOL_VERSION_LATEST` in the module reference (`2025-11-25`).
+- Schema validation now accepts JSON Schema union types (`type: [...]`) and
+  the `null` primitive, as required by SEP-2106 arbitrary outputSchema.
 
 ## [0.3.0] - 2026-11-27
 

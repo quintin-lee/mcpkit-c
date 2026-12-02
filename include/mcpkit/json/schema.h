@@ -17,10 +17,73 @@
 #ifndef MCPKIT_JSON_SCHEMA_H
 #define MCPKIT_JSON_SCHEMA_H
 
+#include <stdbool.h>
+#include <stddef.h>
+
 #include "mcpkit/core/error.h"
 #include "mcpkit/json/value.h"
 
 typedef struct mcp_context mcp_context_t;
+
+/** JSON Schema draft 2020-12 dialect identifier required by MCP. */
+#define MCP_JSON_SCHEMA_DRAFT_2020_12 "https://json-schema.org/draft/2020-12/schema"
+
+/**
+ * @brief Declarative field descriptor consumed by mcp_schema_from_fields().
+ *
+ * Lets a tool/input schema be declared as a static table instead of a
+ * long sequence of DOM builder calls.  `type` accepts the JSON-Schema
+ * primitive names ("string", "number", "integer", "boolean", "object",
+ * "array"); NULL means an unconstrained property.
+ */
+typedef struct mcp_schema_field {
+    const char *name;               /**< property name (required) */
+    const char *type;               /**< JSON-Schema type name or NULL */
+    const char *description;        /**< optional description */
+    bool required;                  /**< add to the object's required array */
+    const char *const *enum_values; /**< NULL-terminated enum strings, optional */
+    const char *items_type;         /**< element type when type == "array" */
+    double minimum;                 /**< inclusive lower bound */
+    double maximum;                 /**< inclusive upper bound */
+    bool has_minimum;
+    bool has_maximum;
+} mcp_schema_field_t;
+
+/** Declares a plain field. `required_` is a bool expression. */
+#define MCP_SCHEMA_FIELD(name_, type_, required_, desc_)                       \
+    { (name_), (type_), (desc_), (required_), NULL, NULL, 0.0, 0.0, false, false }
+
+/** Declares a field constrained to the given string enum values. */
+#define MCP_SCHEMA_FIELD_ENUM(name_, type_, required_, desc_, ...)              \
+    { (name_), (type_), (desc_), (required_),                                   \
+      (const char *const[]){ __VA_ARGS__, NULL }, NULL, 0.0, 0.0, false, false }
+
+/** Declares an array field with a primitive element type. */
+#define MCP_SCHEMA_FIELD_ARRAY(name_, items_type_, required_, desc_)            \
+    { (name_), "array", (desc_), (required_), NULL, (items_type_),              \
+      0.0, 0.0, false, false }
+
+/**
+ * @brief Builds a draft 2020-12 object schema from a field table.
+ *
+ * @param ctx       Context; may be NULL.
+ * @param fields    Field descriptors (borrowed; may be static const).
+ * @param n_fields  Number of descriptors.
+ * @return Caller-owned schema value, or NULL on OOM / bad arguments.
+ */
+mcp_json_value_t *mcp_schema_from_fields(mcp_context_t *ctx,
+                                         const mcp_schema_field_t *fields,
+                                         size_t n_fields);
+
+/**
+ * @brief Builds a schema accepting any of the given primitive types.
+ *
+ * Used for 2026-07-28 outputSchema / structuredContent (SEP-2106), where
+ * the result type is no longer restricted to `object`. `types` is a
+ * NULL-terminated string array; NULL yields an unconstrained `{}` schema.
+ */
+mcp_json_value_t *mcp_schema_from_types(mcp_context_t *ctx,
+                                        const char *const *types);
 
 
 /**

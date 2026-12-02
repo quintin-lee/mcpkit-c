@@ -326,6 +326,16 @@ mcp_status_t               mcp_schema_set_minimum(ctx, schema, double);
 mcp_status_t               mcp_schema_set_maximum(ctx, schema, double);
 mcp_status_t               mcp_schema_set_description(ctx, schema, const char *);
 
+/* Declarative draft 2020-12 schemas from a static field table */
+#define MCP_JSON_SCHEMA_DRAFT_2020_12 "https://json-schema.org/draft/2020-12/schema"
+typedef struct mcp_schema_field { ... } mcp_schema_field_t;
+#define MCP_SCHEMA_FIELD(name, type, required, desc) ...
+#define MCP_SCHEMA_FIELD_ENUM(name, type, required, desc, ...) ...
+#define MCP_SCHEMA_FIELD_ARRAY(name, items_type, required, desc) ...
+mcp_json_value_t *mcp_schema_from_fields(ctx, const mcp_schema_field_t *fields, size_t n);
+mcp_json_value_t *mcp_schema_from_types(ctx, const char *const *types);
+ /* type union schema for SEP-2106 arbitrary outputSchema; NULL = {} */
+
 /* MCP_OK on match, MCP_ERR_INVALID_ARGUMENT on mismatch */
 mcp_status_t               mcp_schema_validate(ctx, const mcp_json_value_t *schema,
                                        const mcp_json_value_t *instance);

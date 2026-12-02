@@ -315,6 +315,25 @@ static mcp_status_t check_object(mcp_context_t *ctx, const mcp_json_value_t *sch
     return MCP_OK;
 }
 
+static bool type_matches(mcp_context_t *ctx, const char *type,
+                         const mcp_json_value_t *inst) {
+    if (type == NULL) return false;
+    if (strcmp(type, "string") == 0) return mcp_json_type(ctx, inst) == MCP_JSON_STRING;
+    if (strcmp(type, "null") == 0) return mcp_json_type(ctx, inst) == MCP_JSON_NULL;
+    if (strcmp(type, "boolean") == 0) return mcp_json_type(ctx, inst) == MCP_JSON_BOOL;
+    if (strcmp(type, "array") == 0) return mcp_json_type(ctx, inst) == MCP_JSON_ARRAY;
+    if (strcmp(type, "object") == 0) return mcp_json_type(ctx, inst) == MCP_JSON_OBJECT;
+    if (strcmp(type, "integer") == 0) {
+        double d = 0;
+        return mcp_json_number_value(ctx, inst, &d) == MCP_OK && is_integer_value(d);
+    }
+    if (strcmp(type, "number") == 0) {
+        double d = 0;
+        return mcp_json_number_value(ctx, inst, &d) == MCP_OK && isfinite(d);
+    }
+    return false;
+}
+
 static mcp_status_t check(mcp_context_t *ctx, const mcp_json_value_t *schema,
                           const mcp_json_value_t *inst, const char *path, char *err,
                           size_t errcap) {
@@ -323,29 +342,30 @@ static mcp_status_t check(mcp_context_t *ctx, const mcp_json_value_t *schema,
         return MCP_ERR_INVALID_ARGUMENT;
     }
     const mcp_json_value_t *typev = mcp_json_object_get(ctx, schema, "type");
-    const char *type = NULL;
     if (typev != NULL) {
-        if (mcp_json_string_value(ctx, typev, &type) != MCP_OK || type == NULL) {
-            fail_at(err, errcap, path, "type is not a string");
-            return MCP_ERR_INVALID_ARGUMENT;
-        }
         bool match = false;
-        if (strcmp(type, "string") == 0) {
-            match = mcp_json_type(ctx, inst) == MCP_JSON_STRING;
-        } else if (strcmp(type, "integer") == 0) {
-            double d = 0;
-            match = mcp_json_number_value(ctx, inst, &d) == MCP_OK && is_integer_value(d);
-        } else if (strcmp(type, "number") == 0) {
-            double d = 0;
-            match = mcp_json_number_value(ctx, inst, &d) == MCP_OK && isfinite(d);
-        } else if (strcmp(type, "boolean") == 0) {
-            match = mcp_json_type(ctx, inst) == MCP_JSON_BOOL;
-        } else if (strcmp(type, "array") == 0) {
-            match = mcp_json_type(ctx, inst) == MCP_JSON_ARRAY;
-        } else if (strcmp(type, "object") == 0) {
-            match = mcp_json_type(ctx, inst) == MCP_JSON_OBJECT;
+        if (mcp_json_type(ctx, typev) == MCP_JSON_STRING) {
+            const char *t = NULL;
+            if (mcp_json_string_value(ctx, typev, &t) != MCP_OK || t == NULL) {
+                fail_at(err, errcap, path, "type is not a string");
+                return MCP_ERR_INVALID_ARGUMENT;
+            }
+            match = type_matches(ctx, t, inst);
+        } else if (mcp_json_type(ctx, typev) == MCP_JSON_ARRAY) {
+            /* JSON Schema union type (SEP-2106 outputSchema): accept when
+             * any listed primitive type matches the instance. */
+            size_t n = mcp_json_array_size(ctx, typev);
+            for (size_t i = 0; i < n; i++) {
+                const char *t = NULL;
+                const mcp_json_value_t *e = mcp_json_array_get(ctx, typev, i);
+                if (e != NULL && mcp_json_string_value(ctx, e, &t) == MCP_OK &&
+                    type_matches(ctx, t, inst)) {
+                    match = true;
+                    break;
+                }
+            }
         } else {
-            fail_at(err, errcap, path, "unknown type");
+            fail_at(err, errcap, path, "type is not a string or array");
             return MCP_ERR_INVALID_ARGUMENT;
         }
         if (!match) {
@@ -423,4 +443,122 @@ mcp_status_t mcp_schema_validate_verbose(mcp_context_t *ctx, const mcp_json_valu
 mcp_status_t mcp_schema_validate(mcp_context_t *ctx, const mcp_json_value_t *schema,
                                  const mcp_json_value_t *instance) {
     return mcp_schema_validate_verbose(ctx, schema, instance, NULL, 0);
+}
+
+/* --- Declarative schema helpers ---------------------------------------- */
+
+static mcp_json_value_t *schema_for_type(mcp_context_t *ctx, const char *type) {
+    if (type == NULL) return mcp_json_object_new(ctx);
+    if (strcmp(type, "string") == 0) return mcp_schema_string_new(ctx);
+    if (strcmp(type, "number") == 0) return mcp_schema_number_new(ctx);
+    if (strcmp(type, "integer") == 0) return mcp_schema_integer_new(ctx);
+    if (strcmp(type, "boolean") == 0) return mcp_schema_boolean_new(ctx);
+    if (strcmp(type, "array") == 0) return mcp_schema_array_new(ctx, NULL);
+    if (strcmp(type, "object") == 0) return mcp_schema_object_new(ctx);
+    return mcp_json_object_new(ctx);  /* unknown: unconstrained */
+}
+
+mcp_json_value_t *mcp_schema_from_fields(mcp_context_t *ctx,
+                                         const mcp_schema_field_t *fields,
+                                         size_t n_fields) {
+    if (fields == NULL && n_fields > 0) return NULL;
+    mcp_json_value_t *schema = mcp_schema_object_new(ctx);
+    if (schema == NULL) return NULL;
+    mcp_json_value_t *dialect = mcp_json_string_new(ctx, MCP_JSON_SCHEMA_DRAFT_2020_12);
+    if (dialect == NULL ||
+        mcp_json_object_set(ctx, schema, "$schema", dialect) != MCP_OK) {
+        mcp_json_destroy(ctx, dialect);
+        mcp_json_destroy(ctx, schema);
+        return NULL;
+    }
+
+    for (size_t i = 0; i < n_fields; i++) {
+        const mcp_schema_field_t *f = &fields[i];
+        if (f->name == NULL) {
+            mcp_json_destroy(ctx, schema);
+            return NULL;
+        }
+        mcp_json_value_t *prop = schema_for_type(ctx, f->type);
+        if (prop == NULL) {
+            mcp_json_destroy(ctx, schema);
+            return NULL;
+        }
+        if (f->description != NULL) {
+            (void)mcp_schema_set_description(ctx, prop, f->description);
+        }
+        if (f->enum_values != NULL) {
+            mcp_json_value_t *values = mcp_json_array_new(ctx);
+            if (values == NULL) {
+                mcp_json_destroy(ctx, prop);
+                mcp_json_destroy(ctx, schema);
+                return NULL;
+            }
+            for (size_t j = 0; f->enum_values[j] != NULL; j++) {
+                mcp_json_value_t *v = mcp_json_string_new(ctx, f->enum_values[j]);
+                if (v == NULL || mcp_json_array_append(ctx, values, v) != MCP_OK) {
+                    mcp_json_destroy(ctx, v);
+                    mcp_json_destroy(ctx, values);
+                    mcp_json_destroy(ctx, prop);
+                    mcp_json_destroy(ctx, schema);
+                    return NULL;
+                }
+            }
+            if (mcp_schema_add_enum(ctx, prop, values) != MCP_OK) {
+                mcp_json_destroy(ctx, values);
+                mcp_json_destroy(ctx, prop);
+                mcp_json_destroy(ctx, schema);
+                return NULL;
+            }
+        }
+        if (f->type != NULL && strcmp(f->type, "array") == 0 && f->items_type != NULL) {
+            mcp_json_value_t *items = schema_for_type(ctx, f->items_type);
+            if (items == NULL ||
+                mcp_json_object_set(ctx, prop, "items", items) != MCP_OK) {
+                mcp_json_destroy(ctx, items);
+                mcp_json_destroy(ctx, prop);
+                mcp_json_destroy(ctx, schema);
+                return NULL;
+            }
+        }
+        if (f->has_minimum) (void)mcp_schema_set_minimum(ctx, prop, f->minimum);
+        if (f->has_maximum) (void)mcp_schema_set_maximum(ctx, prop, f->maximum);
+
+        if (mcp_schema_add_property(ctx, schema, f->name, prop) != MCP_OK) {
+            mcp_json_destroy(ctx, prop);
+            mcp_json_destroy(ctx, schema);
+            return NULL;
+        }
+        if (f->required && mcp_schema_add_required(ctx, schema, f->name) != MCP_OK) {
+            mcp_json_destroy(ctx, schema);
+            return NULL;
+        }
+    }
+    return schema;
+}
+
+mcp_json_value_t *mcp_schema_from_types(mcp_context_t *ctx,
+                                        const char *const *types) {
+    mcp_json_value_t *s = mcp_json_object_new(ctx);
+    if (s == NULL) return s;
+    if (types == NULL) return s;  /* unconstrained {} */
+    mcp_json_value_t *arr = mcp_json_array_new(ctx);
+    if (arr == NULL) {
+        mcp_json_destroy(ctx, s);
+        return NULL;
+    }
+    for (size_t i = 0; types[i] != NULL; i++) {
+        mcp_json_value_t *v = mcp_json_string_new(ctx, types[i]);
+        if (v == NULL || mcp_json_array_append(ctx, arr, v) != MCP_OK) {
+            mcp_json_destroy(ctx, v);
+            mcp_json_destroy(ctx, arr);
+            mcp_json_destroy(ctx, s);
+            return NULL;
+        }
+    }
+    if (mcp_json_object_set(ctx, s, "type", arr) != MCP_OK) {
+        mcp_json_destroy(ctx, arr);
+        mcp_json_destroy(ctx, s);
+        return NULL;
+    }
+    return s;
 }
