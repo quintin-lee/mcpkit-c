@@ -113,6 +113,10 @@ add_executable(test_client_lifecycle unit/test_client_lifecycle.c)
 target_link_libraries(test_client_lifecycle PRIVATE mcpkit_core)
 add_test(NAME test_client_lifecycle COMMAND test_client_lifecycle)
 
+add_executable(test_client_cache unit/test_client_cache.c)
+target_link_libraries(test_client_cache PRIVATE mcpkit_core)
+add_test(NAME test_client_cache COMMAND test_client_cache)
+
 add_executable(test_client_providers unit/test_client_providers.c)
 target_link_libraries(test_client_providers PRIVATE mcpkit_core)
 add_test(NAME test_client_providers COMMAND test_client_providers)

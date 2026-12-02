@@ -1201,6 +1201,17 @@ mcp_status_t mcp_client_connect_ex(ctx, mcp_client_t *c,
 
 mcp_status_t          mcp_client_disconnect(ctx, mcp_client_t *c);
 
+/* SEP-2549 transparent response cache (enabled by default) */
+void         mcp_client_set_response_cache_enabled(ctx, mcp_client_t *, bool enabled);
+bool         mcp_client_response_cache_enabled(const mcp_client_t *);
+size_t       mcp_client_response_cache_size(const mcp_client_t *);
+size_t       mcp_client_response_cache_hits(const mcp_client_t *);
+void         mcp_client_clear_response_cache(ctx, mcp_client_t *);
+#define      MCP_CLIENT_LIST_MAX_PAGES 64
+ /* Cacheable reads are stored only when the server sends ttlMs > 0;
+  * *_list_changed / resources/updated notifications invalidate entries.
+  * mcp_client_list_tools follows at most 64 nextCursor pages. */
+
 /* initialize: fire-and-forget initialized notification; returns send status */
 mcp_status_t          mcp_client_initialize(ctx, c, const char *client_name,
                                    const char *client_version,

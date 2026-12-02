@@ -13,6 +13,9 @@ Format follows Keep a Changelog. Versions follow SemVer.
   per-request `_meta`) and `AUTO` (discover with initialize fallback).
 - `mcp_message_set_meta()` for attaching per-request protocol metadata to
   JSON-RPC messages.
+- Transparent SEP-2549 client response cache (`ttlMs` / `cacheScope`), with
+  `*_list_changed` / `resources/updated` invalidation and explicit control
+  APIs; automatic `tools/list` pagination is capped at 64 pages.
 
 ### Fixed
 

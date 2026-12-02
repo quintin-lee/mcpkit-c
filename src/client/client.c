@@ -8,10 +8,13 @@
  * On both success and failure the client TAKES ownership of `args`;
  * the caller must not free `args` after calling.
  */
+#define _POSIX_C_SOURCE 200809L
+
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include "mcpkit/core/auth.h"
 #include "mcpkit/core/context.h"
@@ -30,6 +33,9 @@
 static const mcp_allocator_t *alloc_of(mcp_context_t *ctx) {
     return ctx != NULL ? mcp_context_allocator(ctx) : mcp_default_allocator();
 }
+
+static char *copy_c_string(mcp_context_t *ctx, const char *s);
+static void cache_clear(mcp_context_t *ctx, mcp_client_t *c);
 
 mcp_client_t *mcp_client_create(mcp_context_t *ctx, mcp_transport_t *transport) {
     if (transport == NULL) {
@@ -60,6 +66,11 @@ mcp_client_t *mcp_client_create(mcp_context_t *ctx, mcp_transport_t *transport) 
     c->server_instructions = NULL;
     c->custom_capabilities = NULL;
     c->bearer_token = NULL;
+    c->cache = NULL;
+    c->cache_count = 0;
+    c->cache_cap = 0;
+    c->cache_hits = 0;
+    c->cache_enabled = true;
     c->schema_cache.tool_names = NULL;
     c->schema_cache.schemas = NULL;
     c->schema_cache.n = 0;
@@ -92,6 +103,10 @@ void mcp_client_destroy(mcp_context_t *ctx, mcp_client_t *client) {
     }
     if (client->bearer_token != NULL) {
         a->free_fn(client->bearer_token, a->userdata);
+    }
+    cache_clear(ctx, client);
+    if (client->cache != NULL) {
+        a->free_fn(client->cache, a->userdata);
     }
     /* P4-a T4: free schema cache */
     if (client->schema_cache.tool_names != NULL) {
@@ -135,9 +150,164 @@ mcp_status_t mcp_client_disconnect(mcp_context_t *ctx, mcp_client_t *client) {
     return mcp_transport_stop(ctx, client->t);
 }
 
+void mcp_client_set_response_cache_enabled(mcp_context_t *ctx, mcp_client_t *client,
+                                           bool enabled) {
+    if (client == NULL) return;
+    client->cache_enabled = enabled;
+    if (!enabled) cache_clear(ctx, client);
+}
+
+bool mcp_client_response_cache_enabled(const mcp_client_t *client) {
+    return client != NULL && client->cache_enabled;
+}
+
+size_t mcp_client_response_cache_size(const mcp_client_t *client) {
+    return client != NULL ? client->cache_count : 0;
+}
+
+size_t mcp_client_response_cache_hits(const mcp_client_t *client) {
+    return client != NULL ? client->cache_hits : 0;
+}
+
+void mcp_client_clear_response_cache(mcp_context_t *ctx, mcp_client_t *client) {
+    if (client != NULL) cache_clear(ctx, client);
+}
+
 const char *mcp_client_protocol_version(mcp_context_t *ctx, const mcp_client_t *client) {
     (void)ctx;
     return client != NULL ? client->version : NULL;
+}
+
+/* --- SEP-2549 transparent response cache ------------------------------- */
+
+static int64_t cache_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + (int64_t)ts.tv_nsec / 1000000;
+}
+
+static bool is_cacheable_method(const char *m) {
+    return m != NULL &&
+        (strcmp(m, "server/discover") == 0 ||
+         strcmp(m, "tools/list") == 0 ||
+         strcmp(m, "prompts/list") == 0 ||
+         strcmp(m, "resources/list") == 0 ||
+         strcmp(m, "resources/templates/list") == 0 ||
+         strcmp(m, "resources/read") == 0);
+}
+
+static void cache_free_entry(mcp_context_t *ctx, mcp_client_cache_entry_t *e) {
+    const mcp_allocator_t *a = alloc_of(ctx);
+    if (e->key != NULL) a->free_fn(e->key, a->userdata);
+    if (e->scope != NULL) a->free_fn(e->scope, a->userdata);
+    if (e->result != NULL) mcp_json_destroy(ctx, e->result);
+}
+
+static char *cache_key_for(mcp_context_t *ctx, const char *method,
+                           const mcp_json_value_t *params) {
+    const mcp_allocator_t *a = alloc_of(ctx);
+    char *ps = params != NULL ? mcp_json_serialize(ctx, params) : NULL;
+    size_t n = strlen(method) + (ps != NULL ? strlen(ps) : 0) + 3;
+    char *key = a->malloc_fn(n, a->userdata);
+    if (key != NULL) {
+        snprintf(key, n, "%s|%s", method, ps != NULL ? ps : "");
+    }
+    if (ps != NULL) mcp_json_free_string(ctx, ps);
+    return key;
+}
+
+static mcp_json_value_t *cache_lookup(mcp_context_t *ctx, mcp_client_t *c, const char *key) {
+    if (!c->cache_enabled) return NULL;
+    int64_t now = cache_now_ms();
+    for (size_t i = 0; i < c->cache_count; i++) {
+        mcp_client_cache_entry_t *e = &c->cache[i];
+        if (strcmp(e->key, key) != 0) continue;
+        if (e->expires_ms <= now) {
+            cache_free_entry(ctx, e);
+            if (i + 1 < c->cache_count) {
+                c->cache[i] = c->cache[c->cache_count - 1];
+            }
+            c->cache_count--;
+            return NULL;
+        }
+        c->cache_hits++;
+        return mcp_json_clone(ctx, e->result);
+    }
+    return NULL;
+}
+
+static void cache_store(mcp_context_t *ctx, mcp_client_t *c, const char *key,
+                        const mcp_json_value_t *result) {
+    if (!c->cache_enabled) return;
+    const mcp_json_value_t *ttl = mcp_json_object_get(ctx, result, "ttlMs");
+    double d = 0.0;
+    if (ttl == NULL || mcp_json_type(ctx, ttl) != MCP_JSON_NUMBER ||
+        mcp_json_number_value(ctx, ttl, &d) != MCP_OK || d <= 0.0) {
+        return;  /* no positive freshness hint: do not cache */
+    }
+    const mcp_allocator_t *a = alloc_of(ctx);
+    for (size_t i = 0; i < c->cache_count; i++) {
+        if (strcmp(c->cache[i].key, key) == 0) {
+            cache_free_entry(ctx, &c->cache[i]);
+            c->cache[i].key = NULL;
+            c->cache[i].result = NULL;
+            c->cache[i].scope = NULL;
+            break;
+        }
+    }
+    size_t slot = c->cache_count;
+    if (slot >= c->cache_cap) {
+        if (c->cache_cap == 0) {
+            size_t ncap = 16;
+            mcp_client_cache_entry_t *arr =
+                a->malloc_fn(ncap * sizeof(*arr), a->userdata);
+            if (arr == NULL) return;
+            memset(arr, 0, ncap * sizeof(*arr));
+            c->cache = arr;
+            c->cache_cap = ncap;
+        } else {
+            /* Bounded LRU-ish eviction: drop the oldest entry. */
+            cache_free_entry(ctx, &c->cache[0]);
+            memmove(&c->cache[0], &c->cache[1],
+                    (c->cache_count - 1) * sizeof(c->cache[0]));
+            slot = c->cache_count - 1;
+            memset(&c->cache[slot], 0, sizeof(c->cache[slot]));
+        }
+    } else {
+        memset(&c->cache[slot], 0, sizeof(c->cache[slot]));
+    }
+    c->cache[slot].key = copy_c_string(ctx, key);
+    mcp_json_value_t *clone = mcp_json_clone(ctx, result);
+    const mcp_json_value_t *scope = mcp_json_object_get(ctx, result, "cacheScope");
+    const char *scope_s = NULL;
+    if (scope != NULL && mcp_json_string_value(ctx, scope, &scope_s) == MCP_OK && scope_s != NULL) {
+        c->cache[slot].scope = copy_c_string(ctx, scope_s);
+    }
+    c->cache[slot].result = clone;
+    c->cache[slot].expires_ms = cache_now_ms() + (int64_t)d;
+    if (c->cache[slot].key == NULL || clone == NULL) {
+        cache_free_entry(ctx, &c->cache[slot]);
+        memset(&c->cache[slot], 0, sizeof(c->cache[slot]));
+        return;
+    }
+    if (slot == c->cache_count) c->cache_count++;
+}
+
+static void cache_clear(mcp_context_t *ctx, mcp_client_t *c) {
+    for (size_t i = 0; i < c->cache_count; i++) {
+        cache_free_entry(ctx, &c->cache[i]);
+    }
+    c->cache_count = 0;
+}
+
+/* Invalidate on SEP-2575 list-changed / resource-updated notifications. */
+static void cache_on_notification(mcp_context_t *ctx, mcp_client_t *c,
+                                  const char *method) {
+    if (!c->cache_enabled || method == NULL) return;
+    if (strstr(method, "list_changed") != NULL ||
+        strcmp(method, "notifications/resources/updated") == 0) {
+        cache_clear(ctx, c);
+    }
 }
 
 /* Build the per-request _meta carried by stateless (2026-07-28) clients. */
@@ -224,6 +394,7 @@ static mcp_status_t roundtrip(mcp_context_t *ctx, mcp_client_t *c, const char *m
             return MCP_ERR_PROTOCOL;
         }
         if (mcp_message_kind(ctx, resp) == MCP_MSG_NOTIFICATION) {
+            cache_on_notification(ctx, c, mcp_message_method(ctx, resp));
             if (c->notification_handler != NULL) {
                 c->notification_handler(c, mcp_message_method(ctx, resp),
                                         mcp_message_params(ctx, resp), c->notification_ud);
@@ -255,19 +426,39 @@ mcp_status_t mcp_client_request(mcp_context_t *ctx, mcp_client_t *client,
     if (result_out != NULL) {
         *result_out = NULL;
     }
+    const mcp_allocator_t *a = alloc_of(ctx);
+    char *cache_key = NULL;
+    if (result_out != NULL && is_cacheable_method(method)) {
+        cache_key = cache_key_for(ctx, method, params);
+        if (cache_key != NULL) {
+            mcp_json_value_t *cached = cache_lookup(ctx, client, cache_key);
+            if (cached != NULL) {
+                if (params != NULL) mcp_json_destroy(ctx, params);
+                a->free_fn(cache_key, a->userdata);
+                *result_out = cached;
+                return MCP_OK;
+            }
+        }
+    }
     mcp_message_t *resp = NULL;
     mcp_status_t st = roundtrip(ctx, client, method, params, &resp);
     if (st != MCP_OK) {
+        if (cache_key != NULL) a->free_fn(cache_key, a->userdata);
         return st;
     }
     int code = 0;
     if (mcp_message_error_code(ctx, resp, &code) == MCP_OK) {
         mcp_message_destroy(ctx, resp);
+        if (cache_key != NULL) a->free_fn(cache_key, a->userdata);
         return mcp_rpc_code_to_status(code);
     }
     if (result_out != NULL) {
         const mcp_json_value_t *result = mcp_message_result(ctx, resp);
         mcp_json_value_t *clone = mcp_json_clone(ctx, result);
+        if (cache_key != NULL) {
+            if (result != NULL) cache_store(ctx, client, cache_key, result);
+            a->free_fn(cache_key, a->userdata);
+        }
         mcp_message_destroy(ctx, resp);
         if (clone == NULL) {
             return MCP_ERR_NOMEM;
@@ -276,6 +467,7 @@ mcp_status_t mcp_client_request(mcp_context_t *ctx, mcp_client_t *client,
         return MCP_OK;
     }
     mcp_message_destroy(ctx, resp);
+    if (cache_key != NULL) a->free_fn(cache_key, a->userdata);
     return MCP_OK;
 }
 
@@ -525,7 +717,14 @@ mcp_status_t mcp_client_list_tools(mcp_context_t *ctx, mcp_client_t *client,
         return MCP_ERR_NOMEM;
     }
     mcp_json_value_t *params = NULL;
+    size_t pages = 0;
     for (;;) {
+        if (++pages > MCP_CLIENT_LIST_MAX_PAGES) {
+            /* A server that keeps returning nextCursor is misbehaving;
+             * do not follow it forever. */
+            mcp_json_destroy(ctx, acc);
+            return MCP_ERR_PROTOCOL;
+        }
         mcp_json_value_t *page = NULL;
         mcp_status_t st = mcp_client_request(ctx, client, "tools/list", params, &page);
         params = NULL;

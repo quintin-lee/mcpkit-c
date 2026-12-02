@@ -29,6 +29,7 @@
 #ifndef MCPKIT_CLIENT_CLIENT_H
 #define MCPKIT_CLIENT_CLIENT_H
 
+#include <stdbool.h>
 #include <stddef.h>
 
 #include "mcpkit/core/error.h"
@@ -111,6 +112,25 @@ mcp_status_t mcp_client_connect_ex(mcp_context_t *ctx, mcp_client_t *client,
  * @return The transport's status code.
  */
 mcp_status_t mcp_client_disconnect(mcp_context_t *ctx, mcp_client_t *client);
+
+/**
+ * @brief Controls transparent SEP-2549 response caching.
+ *
+ * When enabled (the default), cacheable reads (`server/discover`,
+ * `tools/list`, `prompts/list`, `resources/list`,
+ * `resources/templates/list`, `resources/read`) are stored only when the
+ * server sends a positive `ttlMs` hint. Matching `*_list_changed` and
+ * `notifications/resources/updated` notifications invalidate the cache.
+ */
+void mcp_client_set_response_cache_enabled(mcp_context_t *ctx, mcp_client_t *client,
+                                           bool enabled);
+bool mcp_client_response_cache_enabled(const mcp_client_t *client);
+size_t mcp_client_response_cache_size(const mcp_client_t *client);
+size_t mcp_client_response_cache_hits(const mcp_client_t *client);
+void mcp_client_clear_response_cache(mcp_context_t *ctx, mcp_client_t *client);
+
+/** Upper bound for automatic nextCursor pagination (tools/list). */
+#define MCP_CLIENT_LIST_MAX_PAGES 64
 
 /**
  * @brief Performs the full MCP initialize handshake.

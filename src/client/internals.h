@@ -14,6 +14,16 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
+
+/* SEP-2549 response-cache entry. `key` is method + serialized params,
+ * `expires_ms` uses CLOCK_MONOTONIC. */
+typedef struct mcp_client_cache_entry {
+    char *key;
+    char *scope;
+    mcp_json_value_t *result;   /* owned deep clone */
+    int64_t expires_ms;
+} mcp_client_cache_entry_t;
 
 /* P4-a T4: a single pending Mcp-Param-* header computed during a
  * tools/call mirroring pass. name/value are owned by the client. */
@@ -53,6 +63,13 @@ struct mcp_client {
     /* Stored OAuth 2.1 Bearer token (NULL if unauthenticated). */
 
     char *bearer_token;
+    /* SEP-2549 transparent response cache. Enabled by default; entries are
+     * only stored when the server sends a positive ttlMs hint. */
+    mcp_client_cache_entry_t *cache;
+    size_t cache_count;
+    size_t cache_cap;
+    size_t cache_hits;
+    bool cache_enabled;
     /* P4-a T4: client-side tool schema cache for Mcp-Param-* mirroring.
      * Grows on demand; entries are deep-cloned input schemas. */
     struct {
