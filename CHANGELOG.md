@@ -6,6 +6,12 @@ Format follows Keep a Changelog. Versions follow SemVer.
 
 ### Added
 
+- POSIX file-descriptor backend for the Streamable HTTP serve loop
+  (`mcp_http_io_posix_init` / `mcp_http_io_posix_set_timeout` /
+  `mcp_http_serve_fd`): bridge any connected socket or pipe to
+  `mcp_http_serve()` with per-call read/write timeouts and clean-EOF
+  termination; built with `MCPKIT_BUILD_HTTP=ON`.
+
 - Official MCP conformance integration: `examples/conformance-server` fixture,
   `tests/conformance/run.sh`, pinned baseline, CI workflow and documentation.
 - Client lifecycle modes (`mcp_client_lifecycle_t`, `mcp_client_connect_ex`):

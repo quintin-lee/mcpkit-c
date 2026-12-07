@@ -94,6 +94,7 @@ set(MCPKIT_CORE_SOURCES
 if(MCPKIT_BUILD_HTTP)
   list(APPEND MCPKIT_CORE_SOURCES
     src/transport/streamable_http.c
+    src/transport/http_io_posix.c
   )
 endif()
 if(MCPKIT_BUILD_SOCKET)

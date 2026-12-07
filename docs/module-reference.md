@@ -1089,6 +1089,26 @@ in `handle_post` appends `resource_metadata="<resource>"` to the
 `WWW-Authenticate` Bearer challenge (MUST-grade under 2026; the gate is
 the same boolean, MUST/SHOULD distinction is documented in the P3 spec).
 
+### `http_io_posix.h`
+Reusable POSIX file-descriptor backend for `mcp_http_io_t` (built with
+`MCPKIT_BUILD_HTTP=ON`). Bridges any connected socket (or pipe) to the
+synchronous Streamable HTTP serve loop; the host keeps ownership of the
+descriptor and the adapter never closes it.
+```c
+typedef struct mcp_http_io_posix {
+    int fd;                    /* borrowed descriptor; never closed here */
+    uint64_t read_timeout_ms;  /* 0 = wait indefinitely (the default) */
+    uint64_t write_timeout_ms; /* 0 = wait indefinitely */
+} mcp_http_io_posix_t;
+void       mcp_http_io_posix_init(mcp_http_io_t *io, mcp_http_io_posix_t *state, int fd);
+void       mcp_http_io_posix_set_timeout(mcp_http_io_posix_t *state,
+                                         uint64_t read_ms, uint64_t write_ms);
+/* Convenience: serve one Streamable HTTP connection on fd (stack-local
+   adapter + mcp_http_serve). Returns MCP_OK on clean EOF, MCP_ERR_TIMEOUT
+   on timeout, MCP_ERR_IO on errors. */
+mcp_status_t mcp_http_serve_fd(mcp_context_t *ctx, mcp_server_t *server, int fd);
+```
+
 ### `sse.h`
 W3C Server-Sent Events (SSE) streaming frame parser:
 ```c
