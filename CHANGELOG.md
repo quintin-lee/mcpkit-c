@@ -6,6 +6,15 @@ Format follows Keep a Changelog. Versions follow SemVer.
 
 ### Added
 
+- Built-in Streamable HTTP client transport (`mcp_http_client_create`):
+  plugs straight into `mcp_client_create()`, no host-written HTTP stack.
+  `send` posts the JSON-RPC body and consumes the HTTP response
+  synchronously (application/json or SSE `data:` events), capturing
+  `Mcp-Session-Id`; HTTP 4xx/5xx become synthesized JSON-RPC error
+  responses. Plain TCP by default; `opts->tls` requires
+  `MCPKIT_BUILD_TLS=ON`. Backend teardown via `mcp_http_client_destroy()`
+  (stop + free).
+
 - POSIX file-descriptor backend for the Streamable HTTP serve loop
   (`mcp_http_io_posix_init` / `mcp_http_io_posix_set_timeout` /
   `mcp_http_serve_fd`): bridge any connected socket or pipe to

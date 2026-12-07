@@ -80,6 +80,7 @@ set(MCPKIT_CORE_SOURCES
   src/transport/sse.c
   src/transport/ws.c
   src/transport/http.c
+  src/transport/http_client.c
   src/transport/async_server.c
   src/client/client.c
   src/runtime/executor.c
@@ -112,6 +113,8 @@ if(MCPKIT_BUILD_TLS)
   pkg_check_modules(OPENSSL REQUIRED openssl)
   set(MCPKIT_TLS_LIBS ${OPENSSL_LIBRARIES})
   set(MCPKIT_TLS_INC ${OPENSSL_INCLUDE_DIRS})
+  # http_client.c picks up the optional TLS connect path.
+  add_compile_definitions(MCPKIT_HTTP_CLIENT_TLS=1)
 endif()
 
 add_library(mcpkit_core STATIC ${MCPKIT_CORE_SOURCES})

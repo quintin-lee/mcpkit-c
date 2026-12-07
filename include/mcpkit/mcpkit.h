@@ -80,6 +80,7 @@
 #include "mcpkit/transport/transport.h"
 #include "mcpkit/transport/stdio.h"
 #include "mcpkit/transport/http.h"
+#include "mcpkit/transport/http_client.h"
 #include "mcpkit/transport/http_io_posix.h"
 #include "mcpkit/transport/streamable_http.h"
 #include "mcpkit/transport/socket.h"

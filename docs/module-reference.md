@@ -1109,6 +1109,28 @@ void       mcp_http_io_posix_set_timeout(mcp_http_io_posix_t *state,
 mcp_status_t mcp_http_serve_fd(mcp_context_t *ctx, mcp_server_t *server, int fd);
 ```
 
+### `http_client.h`
+Built-in Streamable HTTP **client** transport: bridge a live server to
+`mcp_client_create()` with plain POSIX sockets (zero extra deps) and
+optional OpenSSL TLS.  `send` posts the JSON-RPC body and reads the
+response synchronously (JSON or SSE `data:` events), capturing the
+server-issued `Mcp-Session-Id`; `recv` pops the stashed JSON-RPC
+messages.  HTTP 4xx/5xx are converted into a synthesized JSON-RPC error
+response (`code -32000`).
+```c
+typedef struct mcp_http_client_opts {
+    const char *host;          /* required */
+    uint16_t    port;         /* required */
+    const char *path;         /* optional; NULL = "/mcp" */
+    const char *extra_headers;/* optional raw header lines, each CRLF-terminated */
+    bool        tls;          /* requires MCPKIT_BUILD_TLS=ON */
+} mcp_http_client_opts_t;
+mcp_transport_t *mcp_http_client_create(mcp_context_t *ctx,
+                                        const mcp_http_client_opts_t *opts);
+/* Stop + free the backend and the wrapper (call after mcp_client_destroy). */
+void mcp_http_client_destroy(mcp_context_t *ctx, mcp_transport_t *transport);
+```
+
 ### `sse.h`
 W3C Server-Sent Events (SSE) streaming frame parser:
 ```c
